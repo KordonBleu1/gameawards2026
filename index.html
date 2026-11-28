@@ -1091,13 +1091,10 @@
 
     function getSupabaseHeaders(includeJson = false, useAdminAuth = false) {
       const key = SUPABASE_CONFIG.publishableKey.trim();
-      const headers = { apikey: key };
-      if (useAdminAuth && state.adminSession && state.adminSession.accessToken) {
-        headers['Authorization'] = `Bearer ${state.adminSession.accessToken}`;
-      } else if (key.startsWith('eyJ')) {
-        // Legacy anon JWT key support
-        headers['Authorization'] = `Bearer ${key}`;
-      }
+      const headers = {
+        apikey: key,
+        Authorization: `Bearer ${(useAdminAuth && state.adminSession && state.adminSession.accessToken) ? state.adminSession.accessToken : key}`
+      };
       if (includeJson) {
         headers['Content-Type'] = 'application/json';
       }
@@ -1206,7 +1203,11 @@
           })
         ]);
         if (!ballotsRes.ok || !winnersRes.ok) {
-          throw new Error('Could not load data from Supabase.');
+          const badRes = !ballotsRes.ok ? ballotsRes : winnersRes;
+          const badTable = !ballotsRes.ok ? 'ballots' : 'official_winners';
+          const errBody = await badRes.json().catch(() => ({}));
+          const detail = errBody.message || errBody.error_description || errBody.error || badRes.statusText || 'Request failed';
+          throw new Error(`Supabase (${badTable}, HTTP ${badRes.status}): ${detail}`);
         }
         const ballotsData = await ballotsRes.json();
         const winnersData = await winnersRes.json();
@@ -2260,7 +2261,10 @@
               picks: picksCopy
             })
           });
-          if (!res.ok) throw new Error('Failed to submit ballot to Supabase.');
+          if (!res.ok) {
+            const errBody = await res.json().catch(() => ({}));
+            throw new Error(`Supabase submit error (HTTP ${res.status}): ${errBody.message || errBody.error || res.statusText}`);
+          }
           const inserted = await res.json();
           if (Array.isArray(inserted) && inserted[0]) {
             newSubmission = {
