@@ -1071,6 +1071,7 @@
       ballotsRankSort: 'asc',
       expandedBallotId: null,
       editingBallotId: null,
+      pendingConfirmAction: null,
       adminSession: null, // { accessToken, refreshToken, email }
       syncStatus: 'local', // 'local' | 'syncing' | 'synced' | 'error'
       isSubmitting: false
@@ -2586,30 +2587,16 @@
             openHostAuthModal();
             return;
           }
-          if (isSupabaseEnabled()) {
-            try {
-              const res = await supabaseAuthedFetch(`/rest/v1/ballots?id=eq.${encodeURIComponent(id)}`, {
-                method: 'DELETE',
-                headers: { Prefer: 'return=representation' }
-              });
-              if (!res.ok) {
-                const errBody = await res.json().catch(() => ({}));
-                throw new Error(`Supabase delete error (HTTP ${res.status}): ${errBody.message || errBody.error || res.statusText}`);
-              }
-              const deletedRows = await res.json().catch(() => []);
-              if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
-                throw new Error('Supabase deleted 0 rows — check your "Host delete ballots" RLS policy or sign back in as host.');
-              }
-            } catch (err) {
-              showToast(err.message || 'Could not delete ballot.', 'error');
-              return;
-            }
-          }
-          state.submissions = state.submissions.filter(s => s.id !== id);
-          if (state.expandedBallotId === id) state.expandedBallotId = null;
-          if (!isSupabaseEnabled()) saveSubmissions();
-          renderAll();
-          showToast('Ballot removed from compiled table.');
+          const sub = state.submissions.find(s => s.id === id);
+          const voterLabel = sub ? sub.voterName : 'this voter';
+          openConfirmModal({
+            type: 'delete-ballot',
+            id,
+            voterName: voterLabel,
+            title: `Delete Ballot for ${voterLabel}?`,
+            message: `This will permanently delete ${voterLabel}'s submitted ballot and remove it from the compiled results table.`,
+            confirmText: 'Delete Ballot'
+          });
         }
       });
 
@@ -2679,8 +2666,25 @@
         }
       });
 
-      // Reset modal
+      // Confirmation modal (supports deleting an individual ballot or resetting all responses)
       const modal = document.getElementById('confirmModal');
+      const modalTitle = document.getElementById('confirmModalTitle');
+      const modalMsg = document.getElementById('confirmModalMessage');
+      const modalProceedBtn = document.getElementById('confirmProceedBtn');
+
+      function openConfirmModal(cfg) {
+        state.pendingConfirmAction = cfg;
+        modalTitle.textContent = cfg.title;
+        modalMsg.textContent = cfg.message;
+        modalProceedBtn.textContent = cfg.confirmText;
+        modal.classList.remove('hidden');
+      }
+
+      function closeConfirmModal() {
+        state.pendingConfirmAction = null;
+        modal.classList.add('hidden');
+      }
+
       document.getElementById('clearAllResponsesBtn').addEventListener('click', () => {
         if (!canEditWinners()) {
           showToast('Only the host can reset responses.', 'error');
@@ -2691,35 +2695,78 @@
           showToast('There are no submitted responses to reset.', 'error');
           return;
         }
-        modal.classList.remove('hidden');
+        openConfirmModal({
+          type: 'reset-all',
+          title: 'Reset All Compiled Responses?',
+          message: 'This will permanently remove all submitted ballots from the compiled results table.',
+          confirmText: 'Reset Responses'
+        });
       });
 
-      document.getElementById('confirmCancelBtn').addEventListener('click', () => {
-        modal.classList.add('hidden');
-      });
+      document.getElementById('confirmCancelBtn').addEventListener('click', closeConfirmModal);
 
-      document.getElementById('confirmProceedBtn').addEventListener('click', async () => {
-        if (isSupabaseEnabled()) {
-          try {
-            const res = await supabaseAuthedFetch('/rest/v1/ballots?id=not.is.null', {
-              method: 'DELETE'
-            });
-            if (!res.ok) throw new Error('Failed to reset ballots in Supabase.');
-          } catch (err) {
-            showToast(err.message || 'Could not reset responses.', 'error');
-            return;
-          }
+      modalProceedBtn.addEventListener('click', async () => {
+        const pending = state.pendingConfirmAction;
+        if (!pending) {
+          closeConfirmModal();
+          return;
         }
-        state.submissions = [];
-        state.expandedBallotId = null;
-        if (!isSupabaseEnabled()) saveSubmissions();
-        modal.classList.add('hidden');
-        renderAll();
-        showToast('All compiled responses have been reset.');
+
+        if (pending.type === 'delete-ballot') {
+          const id = pending.id;
+          if (isSupabaseEnabled()) {
+            try {
+              const res = await supabaseAuthedFetch(`/rest/v1/ballots?id=eq.${encodeURIComponent(id)}`, {
+                method: 'DELETE',
+                headers: { Prefer: 'return=representation' }
+              });
+              if (!res.ok) {
+                const errBody = await res.json().catch(() => ({}));
+                throw new Error(`Supabase delete error (HTTP ${res.status}): ${errBody.message || errBody.error || res.statusText}`);
+              }
+              const deletedRows = await res.json().catch(() => []);
+              if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+                throw new Error('Supabase deleted 0 rows — check your "Host delete ballots" RLS policy or sign back in as host.');
+              }
+            } catch (err) {
+              closeConfirmModal();
+              showToast(err.message || 'Could not delete ballot.', 'error');
+              return;
+            }
+          }
+          state.submissions = state.submissions.filter(s => s.id !== id);
+          if (state.expandedBallotId === id) state.expandedBallotId = null;
+          if (!isSupabaseEnabled()) saveSubmissions();
+          closeConfirmModal();
+          renderAll();
+          showToast(`Deleted ballot for ${pending.voterName}.`);
+          return;
+        }
+
+        if (pending.type === 'reset-all') {
+          if (isSupabaseEnabled()) {
+            try {
+              const res = await supabaseAuthedFetch('/rest/v1/ballots?id=not.is.null', {
+                method: 'DELETE'
+              });
+              if (!res.ok) throw new Error('Failed to reset ballots in Supabase.');
+            } catch (err) {
+              closeConfirmModal();
+              showToast(err.message || 'Could not reset responses.', 'error');
+              return;
+            }
+          }
+          state.submissions = [];
+          state.expandedBallotId = null;
+          if (!isSupabaseEnabled()) saveSubmissions();
+          closeConfirmModal();
+          renderAll();
+          showToast('All compiled responses have been reset.');
+        }
       });
 
       modal.addEventListener('click', e => {
-        if (e.target === modal) modal.classList.add('hidden');
+        if (e.target === modal) closeConfirmModal();
       });
 
       window.addEventListener('hashchange', syncPageFromHash);
