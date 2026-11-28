@@ -2201,9 +2201,21 @@
               })
             });
             if (!res.ok) {
-              throw new Error(res.status === 401 || res.status === 403
-                ? 'Host update blocked by Supabase RLS. Ensure the "Host update ballots" policy is enabled.'
-                : 'Failed to update ballot in Supabase.');
+              const errBody = await res.json().catch(() => ({}));
+              throw new Error(`Supabase update error (HTTP ${res.status}): ${errBody.message || errBody.error || res.statusText}`);
+            }
+            const updatedRows = await res.json().catch(() => []);
+            if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+              throw new Error('Supabase updated 0 rows — check that your "Host update ballots" RLS policy & UPDATE grant exist, or sign out and sign back in as host.');
+            }
+            const saved = updatedRows[0];
+            const idx = state.submissions.findIndex(s => s.id === targetId);
+            if (idx !== -1) {
+              state.submissions[idx] = {
+                ...state.submissions[idx],
+                voterName: saved.voter_name || voterName,
+                votes: (saved.picks && typeof saved.picks === 'object') ? saved.picks : picksCopy
+              };
             }
           } catch (err) {
             showToast(err.message || 'Could not save ballot changes.', 'error');
@@ -2216,15 +2228,15 @@
           state.isSubmitting = false;
           btn.disabled = false;
           btn.innerHTML = origHtml;
-        }
-
-        const idx = state.submissions.findIndex(s => s.id === targetId);
-        if (idx !== -1) {
-          state.submissions[idx] = {
-            ...state.submissions[idx],
-            voterName,
-            votes: picksCopy
-          };
+        } else {
+          const idx = state.submissions.findIndex(s => s.id === targetId);
+          if (idx !== -1) {
+            state.submissions[idx] = {
+              ...state.submissions[idx],
+              voterName,
+              votes: picksCopy
+            };
+          }
         }
         state.editingBallotId = null;
         state.draftVotes = {};
@@ -2569,9 +2581,17 @@
           if (isSupabaseEnabled()) {
             try {
               const res = await supabaseAuthedFetch(`/rest/v1/ballots?id=eq.${encodeURIComponent(id)}`, {
-                method: 'DELETE'
+                method: 'DELETE',
+                headers: { Prefer: 'return=representation' }
               });
-              if (!res.ok) throw new Error('Failed to delete ballot from Supabase.');
+              if (!res.ok) {
+                const errBody = await res.json().catch(() => ({}));
+                throw new Error(`Supabase delete error (HTTP ${res.status}): ${errBody.message || errBody.error || res.statusText}`);
+              }
+              const deletedRows = await res.json().catch(() => []);
+              if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+                throw new Error('Supabase deleted 0 rows — check your "Host delete ballots" RLS policy or sign back in as host.');
+              }
             } catch (err) {
               showToast(err.message || 'Could not delete ballot.', 'error');
               return;
