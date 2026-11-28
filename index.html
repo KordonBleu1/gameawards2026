@@ -2017,9 +2017,12 @@
       } else {
         winnersContainer.innerHTML = filteredCats.map(cat => {
           const winner = state.winners[cat.id] || null;
+          const clearBtnHtml = (winner && canEditWinners())
+            ? `<button type="button" data-clear-winner-cat="${escapeHtml(cat.id)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white/5 hover:bg-red-500/20 text-slate-300 hover:text-red-200 border border-white/15 hover:border-red-400/40 transition-colors" title="Clear winner for ${escapeHtml(cat.name)}"><i data-lucide="x" class="w-3 h-3"></i> Clear</button>`
+            : '';
           const badge = winner
-            ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/35"><i data-lucide="trophy" class="w-3 h-3"></i> Winner Set</span>`
-            : `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/5 text-slate-400 border border-white/10">Pending</span>`;
+            ? `<div class="flex items-center gap-1.5 shrink-0"><span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/35"><i data-lucide="trophy" class="w-3 h-3"></i> Winner Set</span>${clearBtnHtml}</div>`
+            : `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/5 text-slate-400 border border-white/10 shrink-0">Pending</span>`;
 
           const nomButtons = cat.nominees.map(nominee => {
             const isWin = winner === nominee;
@@ -2513,6 +2516,11 @@
 
       // Visual Winner Selector grid
       document.getElementById('winnersGridContainer').addEventListener('click', e => {
+        const clearBtn = e.target.closest('button[data-clear-winner-cat]');
+        if (clearBtn) {
+          setCategoryWinner(clearBtn.dataset.clearWinnerCat, '');
+          return;
+        }
         const btn = e.target.closest('button[data-winner-cat]');
         if (!btn) return;
         const catId = btn.dataset.winnerCat;
